@@ -1,0 +1,50 @@
+[
+  {
+    "filename": "rubuntu-obsidian-vault/graphql-ai-update.md",
+    "__v": 0,
+    "createdAt": "2026-12-23T06:46:07.762Z",
+    "file": {
+      "size": 6617,
+      "extension": "md",
+      "contentHash": "cf14499204f706f8ac91ed69ab5712f0b59fbdbf9e7a78a27c480e6e5d62febd",
+      "modifiedAt": "2026-11-04T00:26:08.281Z"
+    },
+    "source": {
+      "path": "/home/vincent/Documents/Hermes-Knowledge/rubuntu-obsidian-vault/graphql-ai-update.md"
+    },
+    "status": "PUBLISHED",
+    "tags": [],
+    "updatedAt": "2026-12-23T06:46:07.957Z",
+    "publishedAt": "2026-12-23T06:46:07.957Z",
+    "storage": {
+      "provider": "local",
+      "publicId": "rubuntu-obsidian-vault/graphql-ai-update.md",
+      "secureUrl": "file:///home/vincent/projects/obsidian-note-listener/storage_for_obsidian/rubuntu-obsidian-vault/graphql-ai-update.md",
+      "format": "md"
+    }
+  },
+  {
+    "filename": "rubuntu-obsidian-vault/nvidia-stock-info.md",
+    "__v": 0,
+    "createdAt": "2026-12-23T18:00:00.000Z",
+    "file": {
+      "size": 5339,
+      "extension": "md",
+      "contentHash": "b3dd3f9a1b676294edc8a1cdba15522be121c6f24afd4277670fc87de0c61ed7",
+      "modifiedAt": "2026-12-23T18:00:00.000Z"
+    },
+    "source": {
+      "path": "/home/vincent/Documents/Hermes-Knowledge/rubuntu-obsidian-vault/nvidia-stock-info.md"
+    },
+    "status": "PUBLISHED",
+    "tags": [],
+    "updatedAt": "2026-12-23T18:00:00.000Z",
+    "publishedAt": "2026-12-23T18:00:00.000Z",
+    "storage": {
+      "provider": "local",
+      "publicId": "rubuntu-obsidian-vault/nvidia-stock-info.md",
+      "secureUrl": "file:///home/vincent/projects/obsidian-note-listener/storage_for_obsidian/rubuntu-obsidian-vault/nvidia-stock-info.md",
+      "format": "md"
+    }
+  }
+]

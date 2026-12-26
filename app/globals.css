@@ -1,0 +1,31 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700;800&display=swap');
+
+:root {
+  --font-ui: 'DM Sans';
+  --font-mono: 'DM Mono';
+}
+
+html { scroll-behavior: smooth; scroll-padding-top: 92px; }
+body { min-width: 320px; }
+a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid #E9B44C; outline-offset: 3px; }
+.markdown-content { min-width: 0; overflow-wrap: anywhere; }
+.markdown-content > :first-child { margin-top: 0; }
+.markdown-content :is(h1, h2, h3, h4, h5, h6) { scroll-margin-top: 92px; }
+.markdown-content :not(pre) > code {
+  padding: .14em .36em;
+  border-radius: 4px;
+  background: var(--note-code-bg);
+  color: var(--note-code-fg);
+  font-family: var(--font-mono), monospace;
+  font-size: .82em;
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.markdown-content pre code { background: transparent; border: 0; padding: 0; color: inherit; }
+.markdown-content .contains-task-list { list-style: none; }
+.markdown-content .task-list-item { list-style: none; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
+}
