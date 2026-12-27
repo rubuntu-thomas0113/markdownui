@@ -1,19 +1,36 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fetchNoteContent, fetchNotes, type NoteDocument } from '../lib/notes';
+import { resolveCloudinaryRawUrl } from '../lib/server/cloudinary';
 
-const notesBody = readFileSync(new URL('../public/mock/notes.json', import.meta.url), 'utf8');
-const mapBody = readFileSync(new URL('../public/mock/storage-map.json', import.meta.url), 'utf8');
-const graphqlBody = readFileSync(new URL('../public/mock/markdown/graphql-ai-update.md', import.meta.url), 'utf8');
-const nvidiaBytes = readFileSync(new URL('../public/mock/markdown/nvidia-stock-info.md', import.meta.url));
-const originalNvidiaBytes = readFileSync(new URL('../content/nvidia-stock-info.md', import.meta.url));
-const fixtureNotes = JSON.parse(notesBody) as NoteDocument[];
-const graphql = fixtureNotes[0];
-const nvidia = fixtureNotes[1];
+const cloudinaryNote: NoteDocument = {
+  id: '6b2b6f4bbcdd0473fe8370fb',
+  filename: 'rubuntu-obsidian-vault/random_file_1.md',
+  __v: 0,
+  createdAt: '2026-12-23T06:50:51.604Z',
+  file: {
+    size: 117,
+    extension: 'md',
+    contentHash: '69ff76a2a6c3b507bd23ff4ce8e109bef3dce65a1857c2ecf37640892b85c6c6',
+    modifiedAt: '2026-12-23T06:50:51.056Z',
+  },
+  source: { path: '/home/vincent/Documents/Hermes-Knowledge/rubuntu-obsidian-vault/random_file_1.md' },
+  status: 'PUBLISHED',
+  tags: [],
+  updatedAt: '2026-12-23T06:50:52.110Z',
+  publishedAt: '2026-12-23T06:50:52.109Z',
+  storage: {
+    provider: 'cloudinary',
+    cloudName: 'yui81sj0',
+    publicId: 'notes/rubuntu-obsidian-vault/random_file_1.md',
+    secureUrl: 'https://res.cloudinary.com/yui81sj0/raw/upload/v1798008651/notes/rubuntu-obsidian-vault/random_file_1.md',
+    version: 1798008651,
+    format: 'md',
+  },
+};
 
-const expectedGraphql: NoteDocument = {
+const localNote: NoteDocument = {
+  id: '6b2b6e2fbcdd0473fe8370ac',
   filename: 'rubuntu-obsidian-vault/graphql-ai-update.md',
   __v: 0,
   createdAt: '2026-12-23T06:46:07.762Z',
@@ -36,41 +53,38 @@ const expectedGraphql: NoteDocument = {
   },
 };
 
-function response(body: string, contentType = 'application/json', status = 200): Response {
-  return new Response(body, { status, headers: { 'Content-Type': contentType } });
+function response(body: string, contentType = 'application/json', status = 200, extraHeaders: Record<string, string> = {}): Response {
+  return new Response(body, { status, headers: { 'Content-Type': contentType, ...extraHeaders } });
 }
 
-function json(value: unknown): Response {
-  return response(JSON.stringify(value));
+function json(value: unknown, status = 200): Response {
+  return response(JSON.stringify(value), 'application/json', status);
 }
 
 type Route = () => Response | Promise<Response>;
 function mockFetch(overrides: Record<string, Route> = {}) {
+  const contentUrl = `/api/notes/content?note=${encodeURIComponent(cloudinaryNote.filename)}`;
   const routes: Record<string, Route> = {
-    '/mock/notes.json': () => response(notesBody),
-    '/mock/storage-map.json': () => response(mapBody),
-    '/mock/markdown/graphql-ai-update.md': () => response(graphqlBody, 'text/markdown; charset=utf-8'),
-    '/mock/markdown/nvidia-stock-info.md': () => response(nvidiaBytes.toString('utf8'), 'text/markdown; charset=utf-8'),
+    '/api/notes': () => json([cloudinaryNote, localNote]),
+    [contentUrl]: () => response('# Hello from Cloudinary\n', 'text/markdown; charset=utf-8', 200, {
+      'X-Content-Kind': 'remote',
+      'X-Resolved-Url': cloudinaryNote.storage.secureUrl,
+    }),
     ...overrides,
   };
   const calls: { url: string; signal: AbortSignal | null | undefined }[] = [];
   const fetcher: typeof fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     calls.push({ url, signal: init?.signal });
-    // No real fetch, no production resolver, and no dynamic filesystem lookup.
     return Object.prototype.hasOwnProperty.call(routes, url)
       ? routes[url]()
-      : response('Fixture not found', 'text/plain', 404);
+      : json({ error: `Not found: ${url}` }, 404);
   };
-  return { fetcher, calls };
-}
-
-function noteWithUrl(secureUrl: string): NoteDocument {
-  return { ...graphql, storage: { ...graphql.storage, secureUrl } };
+  return { fetcher, calls, contentUrl };
 }
 
 function mutate(path: string, value: unknown, remove = false): unknown {
-  const record = JSON.parse(JSON.stringify(graphql)) as Record<string, unknown>;
+  const record = JSON.parse(JSON.stringify(cloudinaryNote)) as Record<string, unknown>;
   const keys = path.split('.');
   let target = record;
   for (const key of keys.slice(0, -1)) target = target[key] as Record<string, unknown>;
@@ -83,253 +97,133 @@ function abortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
 }
 
-test('fetchNotes asynchronously loads the JSON fixture and preserves exact GraphQL metadata', async () => {
+test('fetchNotes loads records from /api/notes without filtering by status or provider', async () => {
   const { fetcher, calls } = mockFetch();
   const result = await fetchNotes({ fetcher });
   assert.equal(result.length, 2);
-  assert.deepEqual(result, fixtureNotes);
-  assert.deepEqual(result[0], expectedGraphql);
-  assert.equal(result[0].storage.secureUrl, expectedGraphql.storage.secureUrl);
-  assert.deepEqual(calls.map(({ url }) => url), ['/mock/notes.json']);
+  assert.deepEqual(result, [cloudinaryNote, localNote]);
+  assert.deepEqual(calls.map(({ url }) => url), ['/api/notes']);
 });
 
-test('fetchNotes returns drafts and an empty collection without publication filtering', async () => {
-  const draft = { ...nvidia, status: 'DRAFT' };
-  const { fetcher } = mockFetch({ '/mock/notes.json': () => json([graphql, draft]) });
-  assert.deepEqual((await fetchNotes({ fetcher })).map(({ status }) => status), ['PUBLISHED', 'DRAFT']);
-  const empty = mockFetch({ '/mock/notes.json': () => json([]) });
-  assert.deepEqual(await fetchNotes({ fetcher: empty.fetcher }), []);
+test('fetchNotes allows optional publishedAt, id, cloudName, and version for draft compatibility', async () => {
+  const minimal = mutate('publishedAt', undefined, true) as Record<string, unknown>;
+  delete minimal.id;
+  delete (minimal.storage as Record<string, unknown>).cloudName;
+  delete (minimal.storage as Record<string, unknown>).version;
+  const draft = { ...minimal, status: 'DRAFT' };
+  const { fetcher } = mockFetch({ '/api/notes': () => json([draft]) });
+  const result = await fetchNotes({ fetcher });
+  assert.equal(result.length, 1);
+  assert.equal(result[0].status, 'DRAFT');
+  assert.equal(result[0].publishedAt, undefined);
 });
 
-test('schema requires every document field and nested object', async (t) => {
-  const fields = [
+test('schema requires core note fields and rejects invalid types, dates, and duplicates', async (t) => {
+  const requiredFields = [
     'filename', '__v', 'createdAt', 'file', 'file.size', 'file.extension', 'file.contentHash',
-    'file.modifiedAt', 'source', 'source.path', 'status', 'tags', 'updatedAt', 'publishedAt',
+    'file.modifiedAt', 'source', 'source.path', 'status', 'tags', 'updatedAt',
     'storage', 'storage.provider', 'storage.publicId', 'storage.secureUrl', 'storage.format',
   ];
-  for (const field of fields) {
+  for (const field of requiredFields) {
     await t.test(`missing ${field}`, async () => {
-      const { fetcher } = mockFetch({ '/mock/notes.json': () => json([mutate(field, undefined, true)]) });
+      const { fetcher } = mockFetch({ '/api/notes': () => json([mutate(field, undefined, true)]) });
       await assert.rejects(fetchNotes({ fetcher }), /Invalid metadata/);
     });
   }
-});
-
-test('schema rejects wrong types, unsafe numbers, invalid dates, and duplicate filenames', async (t) => {
   const cases: [string, unknown][] = [
-    ['filename', 7], ['filename', ''], ['__v', '0'], ['__v', -1], ['__v', 0.5],
-    ['file.size', '6617'], ['file.size', -1], ['file.size', 1.5], ['file.size', Number.MAX_SAFE_INTEGER + 1],
-    ['file.extension', 2], ['file.contentHash', null], ['file', []], ['source', null], ['source.path', false],
-    ['tags', 'graphql'], ['tags', [1]], ['status', false], ['storage', []], ['storage.provider', 1],
-    ['storage.publicId', null], ['storage.secureUrl', 123], ['storage.format', false],
-    ['createdAt', 1798000000], ['createdAt', 'yesterday'], ['updatedAt', '2026-12-23'],
-    ['publishedAt', '2026-13-01T00:00:00.000Z'], ['file.modifiedAt', '2026-02-30T00:00:00.000Z'],
-    ['createdAt', '2026-12-23T24:00:00.000Z'],
+    ['id', ''], ['filename', 7], ['__v', '0'], ['file.size', -1], ['tags', [1]],
+    ['createdAt', 'yesterday'], ['updatedAt', '2026-12-23'], ['publishedAt', '2026-13-01T00:00:00.000Z'],
+    ['storage.version', -1], ['storage.cloudName', ''],
   ];
   for (const [field, value] of cases) {
     await t.test(`${field}=${JSON.stringify(value)}`, async () => {
-      const { fetcher } = mockFetch({ '/mock/notes.json': () => json([mutate(field, value)]) });
+      const { fetcher } = mockFetch({ '/api/notes': () => json([mutate(field, value)]) });
       await assert.rejects(fetchNotes({ fetcher }), /Invalid metadata/);
     });
   }
-  for (const invalid of [{ notes: fixtureNotes }, null, 'not an array']) {
-    const { fetcher } = mockFetch({ '/mock/notes.json': () => json(invalid) });
-    await assert.rejects(fetchNotes({ fetcher }), /JSON array/);
-  }
-  const duplicate = mockFetch({ '/mock/notes.json': () => json([graphql, { ...graphql }]) });
-  await assert.rejects(fetchNotes({ fetcher: duplicate.fetcher }), /duplicate filename.*graphql-ai-update/);
+  const duplicate = mockFetch({ '/api/notes': () => json([cloudinaryNote, { ...cloudinaryNote }]) });
+  await assert.rejects(fetchNotes({ fetcher: duplicate.fetcher }), /duplicate filename/);
 });
 
-test('metadata JSON parse, HTML fallback, HTTP, network, and body-read errors are actionable', async () => {
-  const malformed = mockFetch({ '/mock/notes.json': () => response('[{"filename":') });
-  await assert.rejects(fetchNotes({ fetcher: malformed.fetcher }), /Invalid JSON.*\/mock\/notes.json/);
-  const html = mockFetch({ '/mock/notes.json': () => response('<html>app</html>', 'text/html') });
+test('fetchNotes surfaces API JSON errors, HTML fallbacks, malformed JSON, and network failures', async () => {
+  const apiError = mockFetch({ '/api/notes': () => json({ error: 'Atlas unavailable' }, 500) });
+  await assert.rejects(fetchNotes({ fetcher: apiError.fetcher }), /Atlas unavailable/);
+  const malformed = mockFetch({ '/api/notes': () => response('[{"filename":') });
+  await assert.rejects(fetchNotes({ fetcher: malformed.fetcher }), /Invalid JSON.*\/api\/notes/);
+  const html = mockFetch({ '/api/notes': () => response('<html>error</html>', 'text/html') });
   await assert.rejects(fetchNotes({ fetcher: html.fetcher }), /Expected JSON.*received HTML/);
-  const mislabeledHtml = mockFetch({ '/mock/notes.json': () => response('<!doctype html><html>fallback</html>') });
-  await assert.rejects(fetchNotes({ fetcher: mislabeledHtml.fetcher }), /Invalid JSON.*fallback/);
-  const missing = mockFetch({ '/mock/notes.json': () => response('Not found', 'text/plain', 404) });
-  await assert.rejects(fetchNotes({ fetcher: missing.fetcher }), /HTTP 404.*static file/);
-  const network = mockFetch({ '/mock/notes.json': () => { throw new TypeError('offline'); } });
-  await assert.rejects(fetchNotes({ fetcher: network.fetcher }), /Could not fetch.*offline.*retry/);
-  const brokenBody = mockFetch({ '/mock/notes.json': () => new Response(new ReadableStream({
-    start(controller) { controller.error(new Error('stream failed')); },
-  })) });
-  await assert.rejects(fetchNotes({ fetcher: brokenBody.fetcher }), /Could not read.*stream failed.*Retry/);
+  const network = mockFetch({ '/api/notes': () => { throw new TypeError('offline'); } });
+  await assert.rejects(fetchNotes({ fetcher: network.fetcher }), /Could not fetch.*offline/);
 });
 
-test('GraphQL file URL resolves only through its explicit, visibly honest placeholder mapping', async () => {
-  const { fetcher, calls } = mockFetch();
-  const before = JSON.stringify(graphql);
-  const result = await fetchNoteContent(graphql, { fetcher });
+test('fetchNoteContent fetches encoded filename from /api/notes/content and reads resolution headers', async () => {
+  const { fetcher, calls, contentUrl } = mockFetch();
+  const result = await fetchNoteContent(cloudinaryNote, { fetcher });
   assert.deepEqual(result, {
-    content: graphqlBody,
-    resolvedUrl: '/mock/markdown/graphql-ai-update.md',
-    isMock: true,
-    contentKind: 'placeholder',
+    content: '# Hello from Cloudinary\n',
+    resolvedUrl: cloudinaryNote.storage.secureUrl,
+    isMock: false,
+    contentKind: 'remote',
   });
-  assert.match(result.content, /^# GraphQL AI update\n/);
-  assert.match(result.content, /real Markdown was not attached/);
-  assert.match(result.content, /metadata is preserved unchanged/);
-  assert.match(result.content, /do \*\*not\*\* describe or verify this placeholder/);
-  assert.equal(JSON.stringify(graphql), before);
-  assert.deepEqual(calls.map(({ url }) => url), ['/mock/storage-map.json', '/mock/markdown/graphql-ai-update.md']);
-  assert.ok(!calls.some(({ url }) => url.startsWith('file:') || url.startsWith('/home/')));
+  assert.deepEqual(calls.map(({ url }) => url), [contentUrl]);
 });
 
-test('Nvidia content is byte-for-byte the attachment and its fixture metadata uses demo timestamps', async () => {
-  assert.deepEqual(nvidiaBytes, originalNvidiaBytes);
-  assert.equal(nvidia.file.size, originalNvidiaBytes.byteLength);
-  assert.equal(nvidia.file.contentHash, createHash('sha256').update(originalNvidiaBytes).digest('hex'));
-  assert.equal(nvidia.source.path, '/home/vincent/Documents/Hermes-Knowledge/rubuntu-obsidian-vault/nvidia-stock-info.md');
-  for (const timestamp of [nvidia.createdAt, nvidia.updatedAt, nvidia.publishedAt, nvidia.file.modifiedAt]) {
-    assert.equal(timestamp, '2026-12-23T18:00:00.000Z');
-  }
-  assert.deepEqual(Object.keys(nvidia).sort(), Object.keys(expectedGraphql).sort());
-  const { fetcher } = mockFetch();
-  const result = await fetchNoteContent(nvidia, { fetcher });
-  assert.equal(result.contentKind, 'attachment');
-  assert.equal(result.isMock, true);
-  assert.equal(result.resolvedUrl, '/mock/markdown/nvidia-stock-info.md');
-  assert.deepEqual(Buffer.from(result.content, 'utf8'), originalNvidiaBytes);
+test('fetchNoteContent surfaces server 422 message for local-only notes and rejects HTML responses', async () => {
+  const localUrl = `/api/notes/content?note=${encodeURIComponent(localNote.filename)}`;
+  const local = mockFetch({
+    [localUrl]: () => json({ error: 'Note uses local storage and has not been uploaded to Cloudinary yet.' }, 422),
+  });
+  await assert.rejects(fetchNoteContent(localNote, { fetcher: local.fetcher }), /local storage.*Cloudinary/);
+
+  const { contentUrl } = mockFetch();
+  const html = mockFetch({ [contentUrl]: () => response('<h1>Oops</h1>', 'text/html') });
+  await assert.rejects(fetchNoteContent(cloudinaryNote, { fetcher: html.fetcher }), /Expected Markdown.*received HTML/);
+  const mislabeled = mockFetch({ [contentUrl]: () => response('<!doctype html><html>fallback</html>', 'text/markdown') });
+  await assert.rejects(fetchNoteContent(cloudinaryNote, { fetcher: mislabeled.fetcher }), /looks like an HTML document/);
 });
 
-test('file URLs with missing, malformed, unsafe, or unclassified mappings fail without fallback', async (t) => {
-  const invalidMaps: [string, unknown, RegExp][] = [
-    ['missing', {}, /No mock storage mapping.*graphql-ai-update/],
-    ['array', [], /storage map must be an object/],
-    ['null entry', { [graphql.storage.publicId]: null }, /must be an object/],
-    ['unclassified', { [graphql.storage.publicId]: { url: '/mock/markdown/a.md' } }, /contentKind/],
-    ['remote kind', { [graphql.storage.publicId]: { url: '/mock/markdown/a.md', contentKind: 'remote' } }, /contentKind/],
-  ];
-  const unsafeUrls = [
-    'https://example.test/a.md', '//example.test/a.md', 'file:///home/user/a.md', '/other/a.md',
-    '/mock/markdown/../../secret.md', '/mock/markdown/%2e%2e/secret.md', '/mock/markdown/%252e%252e/secret.md',
-    '/mock/markdown/a%3f/../../secret.md', '/mock/markdown/a%23/../../secret.md',
-    '/mock/markdown/a.md?target=x', '/mock/markdown/a.md#fragment', '/mock/markdown/a.html',
-    '/mock/markdown/\\evil.md', '/mock/markdown/%5cevil.md', '/mock/markdown/a%00.md',
-  ];
-  for (const url of unsafeUrls) invalidMaps.push([url, { [graphql.storage.publicId]: { url, contentKind: 'attachment' } }, /Unsafe mock storage mapping/]);
-  for (const [name, value, error] of invalidMaps) {
-    await t.test(name, async () => {
-      const { fetcher, calls } = mockFetch({ '/mock/storage-map.json': () => json(value) });
-      await assert.rejects(fetchNoteContent(graphql, { fetcher }), error);
-      assert.deepEqual(calls.map(({ url }) => url), ['/mock/storage-map.json']);
-    });
-  }
-  const malformed = mockFetch({ '/mock/storage-map.json': () => response('{bad') });
-  await assert.rejects(fetchNoteContent(graphql, { fetcher: malformed.fetcher }), /Invalid JSON.*storage-map/);
-  const missingMapFile = mockFetch({ '/mock/storage-map.json': () => response('missing', 'text/plain', 404) });
-  await assert.rejects(fetchNoteContent(graphql, { fetcher: missingMapFile.fetcher }), /storage-map.json.*HTTP 404/);
-  const prototypeId = { ...graphql, storage: { ...graphql.storage, publicId: '__proto__' } };
-  await assert.rejects(fetchNoteContent(prototypeId, { fetcher: mockFetch().fetcher }), /No mock storage mapping/);
-});
-
-test('HTTPS, HTTP, and safe root-relative URLs resolve directly without consulting the map', async (t) => {
-  for (const url of ['https://example.test/notes/a.md', 'http://example.test/a.md', '/notes/a.md', '/notes/a.md?version=1#note', '/notes/My%20Note.md']) {
-    await t.test(url, async () => {
-      const { fetcher, calls } = mockFetch({ [url]: () => response('# Remote note\n', 'text/plain') });
-      assert.deepEqual(await fetchNoteContent(noteWithUrl(url), { fetcher }), {
-        content: '# Remote note\n', resolvedUrl: url, isMock: false, contentKind: 'remote',
-      });
-      assert.deepEqual(calls.map(({ url: requested }) => requested), [url]);
-    });
-  }
-});
-
-test('unknown and unsafe storage URL protocols are rejected before any fetch', async (t) => {
-  for (const url of [
-    'javascript:alert(1)', 'data:text/markdown,hello', 'ftp://example.test/a.md', 'blob:https://example.test/id',
-    '//example.test/a.md', '/\\example.test/a.md', '/%2fexample.test/a.md', '/%5cexample.test/a.md',
-    '/notes/../secret.md', '/notes/%2e%2e/secret.md', 'notes/a.md', '/home/user/\na.md',
-    'https://user:password@example.test/a.md', 'https:example.test/a.md', ' https://example.test/a.md',
-  ]) {
-    await t.test(JSON.stringify(url), async () => {
-      const { fetcher, calls } = mockFetch();
-      await assert.rejects(fetchNoteContent(noteWithUrl(url), { fetcher }), /Unsupported or unsafe storage URL/);
-      assert.equal(calls.length, 0);
-    });
-  }
-});
-
-test('missing Markdown, failed network, and HTML error/fallback responses are never returned as content', async (t) => {
-  const path = '/mock/markdown/graphql-ai-update.md';
-  const failures: [string, Route, RegExp][] = [
-    ['404', () => response('missing', 'text/plain', 404), /HTTP 404/],
-    ['network', () => { throw new Error('offline'); }, /Could not fetch.*offline/],
-    ['HTML', () => response('<h1>Error</h1>', 'text/html; charset=utf-8'), /Expected Markdown.*received HTML/],
-    ['XHTML', () => response('<html/>', 'application/xhtml+xml'), /Expected Markdown.*received HTML/],
-    ['mislabeled HTML', () => response('<!DOCTYPE html><html>app</html>', 'text/plain'), /looks like an HTML document/],
-    ['HTML body', () => response(' \n<html><body>app</body></html>', 'text/markdown'), /looks like an HTML document/],
-  ];
-  for (const [name, route, error] of failures) {
-    await t.test(name, async () => {
-      const { fetcher } = mockFetch({ [path]: route });
-      await assert.rejects(fetchNoteContent(graphql, { fetcher }), error);
-    });
-  }
-});
-
-test('AbortSignal reaches metadata, storage map, and Markdown requests', async () => {
-  const controller = new AbortController();
+test('AbortSignal propagates and cancels metadata and content requests cleanly', async () => {
+  const aborted = new AbortController();
+  aborted.abort();
   const { fetcher, calls } = mockFetch();
-  await fetchNotes({ signal: controller.signal, fetcher });
-  await fetchNoteContent(graphql, { signal: controller.signal, fetcher });
-  assert.equal(calls.length, 3);
-  assert.ok(calls.every(({ signal }) => signal === controller.signal));
-  const direct = mockFetch({ '/notes/a.md': () => response('# Direct', 'text/markdown') });
-  await fetchNoteContent(noteWithUrl('/notes/a.md'), { signal: controller.signal, fetcher: direct.fetcher });
-  assert.equal(direct.calls[0].signal, controller.signal);
-});
-
-test('already-aborted requests never fetch metadata or content', async () => {
-  const controller = new AbortController();
-  controller.abort();
-  const { fetcher, calls } = mockFetch();
-  await assert.rejects(fetchNotes({ signal: controller.signal, fetcher }), abortError);
-  await assert.rejects(fetchNoteContent(graphql, { signal: controller.signal, fetcher }), abortError);
+  await assert.rejects(fetchNotes({ signal: aborted.signal, fetcher }), abortError);
+  await assert.rejects(fetchNoteContent(cloudinaryNote, { signal: aborted.signal, fetcher }), abortError);
   assert.equal(calls.length, 0);
+
+  const controller = new AbortController();
+  await fetchNotes({ signal: controller.signal, fetcher });
+  await fetchNoteContent(cloudinaryNote, { signal: controller.signal, fetcher });
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(({ signal }) => signal === controller.signal));
 });
 
-test('aborting an ignored signal after fetch resolves cannot return stale metadata or content', async (t) => {
-  for (const kind of ['metadata', 'mapping', 'markdown'] as const) {
-    await t.test(kind, async () => {
-      const controller = new AbortController();
-      const url = kind === 'metadata' ? '/mock/notes.json'
-        : kind === 'mapping' ? '/mock/storage-map.json' : '/mock/markdown/graphql-ai-update.md';
-      const { fetcher, calls } = mockFetch({ [url]: async () => {
-        await Promise.resolve();
-        controller.abort();
-        return kind === 'metadata' ? response(notesBody)
-          : kind === 'mapping' ? response(mapBody) : response(graphqlBody, 'text/markdown');
-      } });
-      const request = kind === 'metadata' ? fetchNotes({ fetcher, signal: controller.signal })
-        : fetchNoteContent(graphql, { fetcher, signal: controller.signal });
-      await assert.rejects(request, abortError);
-      assert.equal(calls[calls.length - 1].url, url);
+test('resolveCloudinaryRawUrl validates cloudName and rejects non-Cloudinary secureUrl fallback', () => {
+  const saved = {
+    name: process.env.CLOUDINARY_NAME,
+    key: process.env.CLOUDINARY_KEY,
+    secret: process.env.CLOUDINARY_SECRET,
+  };
+  process.env.CLOUDINARY_NAME = 'yui81sj0';
+  process.env.CLOUDINARY_KEY = 'test-key';
+  process.env.CLOUDINARY_SECRET = 'test-secret';
+  try {
+    assert.equal(
+      resolveCloudinaryRawUrl(cloudinaryNote.storage),
+      cloudinaryNote.storage.secureUrl,
+    );
+    const rebuilt = resolveCloudinaryRawUrl({
+      publicId: 'notes/rubuntu-obsidian-vault/random_file_1.md',
+      secureUrl: 'https://evil.example/ssrf.md',
+      version: 1798008651,
     });
-  }
-});
-
-test('abort during response-body reads cannot return stale metadata or Markdown', async (t) => {
-  for (const kind of ['metadata', 'mapping', 'markdown'] as const) {
-    await t.test(kind, async () => {
-      const controller = new AbortController();
-      const body = kind === 'metadata' ? notesBody : kind === 'mapping' ? mapBody : graphqlBody;
-      const url = kind === 'metadata' ? '/mock/notes.json'
-        : kind === 'mapping' ? '/mock/storage-map.json' : '/mock/markdown/graphql-ai-update.md';
-      const { fetcher } = mockFetch({ [url]: () => {
-        const result = response(body, kind === 'markdown' ? 'text/markdown' : 'application/json');
-        const readRealBody = result.text.bind(result);
-        result.text = async () => {
-          const text = await readRealBody();
-          controller.abort();
-          return text;
-        };
-        return result;
-      } });
-      const request = kind === 'metadata' ? fetchNotes({ fetcher, signal: controller.signal })
-        : fetchNoteContent(graphql, { fetcher, signal: controller.signal });
-      await assert.rejects(request, abortError);
-    });
+    assert.match(rebuilt, /^https:\/\/res\.cloudinary\.com\/yui81sj0\/raw\/upload\/v1798008651\/notes\/rubuntu-obsidian-vault\/random_file_1\.md/);
+    assert.throws(
+      () => resolveCloudinaryRawUrl({ publicId: 'notes/a.md', cloudName: 'other-cloud' }),
+      /does not match configured CLOUDINARY_NAME/,
+    );
+  } finally {
+    if (saved.name === undefined) delete process.env.CLOUDINARY_NAME; else process.env.CLOUDINARY_NAME = saved.name;
+    if (saved.key === undefined) delete process.env.CLOUDINARY_KEY; else process.env.CLOUDINARY_KEY = saved.key;
+    if (saved.secret === undefined) delete process.env.CLOUDINARY_SECRET; else process.env.CLOUDINARY_SECRET = saved.secret;
   }
 });

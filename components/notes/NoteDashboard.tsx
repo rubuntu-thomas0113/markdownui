@@ -38,7 +38,7 @@ export function NoteDashboard() {
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return records.filter((record) => !needle || [record.filename, record.source.path, record.status, ...record.tags].join(' ').toLowerCase().includes(needle));
+    return records.filter((record) => !needle || [record.filename, record.source.path, record.status, record.storage.provider, ...record.tags].join(' ').toLowerCase().includes(needle));
   }, [records, query, sort]);
   // Keep the sort expression explicit for the nested file.modifiedAt field.
   const sorted = useMemo(() => [...filtered].sort((a, b) => {
@@ -52,11 +52,16 @@ export function NoteDashboard() {
 
   return <DashboardTemplate>
       <Stack spacing={1} sx={{ mb: 4 }}><Typography sx={{ color: 'secondary.main', fontSize: '.68rem', fontWeight: 800, letterSpacing: '.16em' }}>THE COLLECTION</Typography><Typography variant="h3" sx={{ fontWeight: 800, letterSpacing: '-.055em', fontSize: { xs: '2.1rem', md: '3.7rem' }, maxWidth: 720 }}>Find the note you need.</Typography><Typography sx={{ color: 'text.secondary', maxWidth: 610, lineHeight: 1.8 }}>A scalable index for Markdown created by Claude Code, Hermes agents, and other research workflows. Browse metadata here; open one note when you are ready to read.</Typography></Stack>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)' }, gap: 1.5, mb: 4 }}>
-        {[['TOTAL NOTES', records.length.toLocaleString()], ['PUBLISHED', records.filter((record) => record.status === 'PUBLISHED').length.toLocaleString()], ['LATEST UPDATE', latest ? formatDate(latest.updatedAt) : '—']].map(([label, value]) => <CollectionStat key={label} label={label} value={value} />)}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 1.5, mb: 4 }}>
+        {[
+          ['TOTAL NOTES', records.length.toLocaleString()],
+          ['IN CLOUDINARY', records.filter((record) => record.storage.provider === 'cloudinary').length.toLocaleString()],
+          ['PUBLISHED', records.filter((record) => record.status === 'PUBLISHED').length.toLocaleString()],
+          ['LATEST UPDATE', latest ? formatDate(latest.updatedAt) : '—'],
+        ].map(([label, value]) => <CollectionStat key={label} label={label} value={value} />)}
       </Box>
       <DashboardToolbar query={query} sort={sort} onQueryChange={setQuery} onSortChange={setSort} onReload={reload} />
-      {status === 'loading' && <Stack alignItems="center" sx={{ py: 10 }}><CircularProgress size={25} /><Typography sx={{ mt: 2, color: 'text.secondary' }}>Fetching the mocked MongoDB collection…</Typography></Stack>}
+      {status === 'loading' && <Stack alignItems="center" sx={{ py: 10 }}><CircularProgress size={25} /><Typography sx={{ mt: 2, color: 'text.secondary' }}>Fetching notes from MongoDB Atlas…</Typography></Stack>}
       {status === 'error' && <Alert severity="error" action={<Button onClick={reload}>Retry</Button>}>{error}</Alert>}
       {status === 'ready' && !sorted.length && <Box sx={{ py: 8, textAlign: 'center' }}><Typography variant="h6">No notes match that search.</Typography><Typography sx={{ color: 'text.secondary', mt: 1 }}>Try a filename, folder, tag, or status.</Typography></Box>}
       {status === 'ready' && grouped.map((group) => <NoteDateSection key={group.label} label={group.label} records={group.items} sortKey={sort} />)}

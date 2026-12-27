@@ -121,13 +121,13 @@ export function NoteWorkspace() {
 
   const renderDocument = () => {
     if (!isLocal && catalog.status === 'loading') {
-      return <Stack alignItems="center" spacing={2} sx={{ py: 10 }} role="status"><CircularProgress size={25} /><Typography variant="body2" color="text.secondary">Fetching mock MongoDB records from JSON…</Typography></Stack>;
+      return <Stack alignItems="center" spacing={2} sx={{ py: 10 }} role="status"><CircularProgress size={25} /><Typography variant="body2" color="text.secondary">Fetching note metadata from MongoDB Atlas…</Typography></Stack>;
     }
     if (!isLocal && catalog.status === 'error') {
-      return <Alert severity="error" action={<Button size="small" onClick={library.reloadList}>Retry</Button>}>Could not load the JSON collection. {catalog.error}</Alert>;
+      return <Alert severity="error" action={<Button size="small" onClick={library.reloadList}>Retry</Button>}>Could not load notes from MongoDB Atlas. {catalog.error}</Alert>;
     }
     if (!isLocal && !catalog.records.length) {
-      return <Box sx={{ py: 7 }}><Typography variant="h6">The collection is empty</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Add records to /mock/notes.json, then reload the library.</Typography></Box>;
+      return <Box sx={{ py: 7 }}><Typography variant="h6">The collection is empty</Typography><Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Add records to your MongoDB Atlas collection, then reload the library.</Typography></Box>;
     }
     if (!isLocal && !selectedRecord) {
       return <Alert severity="warning">Record not found: {selection.filename}. Choose one of the available notes in the library.</Alert>;
@@ -168,7 +168,7 @@ export function NoteWorkspace() {
         <Box sx={{ minWidth: 0, bgcolor: 'background.paper' }}>
           <Box sx={{ borderBottom: '1px solid', borderColor: 'divider', px: { xs: 2, sm: 3.5, xl: 5 }, pt: 2.3 }}>
             <Stack direction="row" spacing={.7} alignItems="center" sx={{ color: 'text.secondary', minWidth: 0, mb: 1.5 }}>
-              <Typography sx={{ fontSize: '.72rem', whiteSpace: 'nowrap' }}>{isLocal ? 'Local file' : 'JSON collection'}</Typography>
+              <Typography sx={{ fontSize: '.72rem', whiteSpace: 'nowrap' }}>{isLocal ? 'Local file' : 'Atlas collection'}</Typography>
               <ChevronRightRoundedIcon sx={{ fontSize: 16 }} />
               <Typography title={selection.filename} sx={{ fontSize: '.74rem', color: 'text.primary', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 550 }}>{filename}</Typography>
             </Stack>
@@ -186,7 +186,7 @@ export function NoteWorkspace() {
             <Box component="main" sx={{ minWidth: 0, px: { xs: 2.5, sm: 4, lg: 5, xl: 6 }, py: { xs: 3, sm: 4 }, maxWidth: 1100, width: '100%', mx: 'auto' }}>
               {fileError && <Alert severity="error" onClose={() => setFileError('')} sx={{ mb: 2 }}>{fileError}</Alert>}
               <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2.5, flexWrap: 'wrap', rowGap: 1 }}>
-                <Chip label={isLocal ? 'LOCAL PREVIEW' : 'JSON MOCK'} size="small" sx={{ height: 22, bgcolor: 'action.hover', color: 'text.secondary', fontSize: '.59rem', fontWeight: 700, letterSpacing: '.08em', borderRadius: '4px' }} />
+                <Chip label={isLocal ? 'LOCAL PREVIEW' : (selectedRecord?.storage.provider?.toUpperCase() || 'ATLAS')} size="small" sx={{ height: 22, bgcolor: 'action.hover', color: 'text.secondary', fontSize: '.59rem', fontWeight: 700, letterSpacing: '.08em', borderRadius: '4px' }} />
                 {selectedRecord && <Typography sx={{ fontSize: '.63rem', fontWeight: 650, color: selectedRecord.status === 'PUBLISHED' ? 'success.main' : 'text.secondary' }}>{selectedRecord.status}</Typography>}
                 {loaded && <Typography sx={{ fontSize: '.69rem', color: 'text.secondary' }}>· {wordCount.toLocaleString('en-US')} source words</Typography>}
               </Stack>
@@ -197,8 +197,8 @@ export function NoteWorkspace() {
               <Box role="tabpanel" id="note-panel" aria-labelledby={`${view}-tab`} aria-busy={loading && view !== 'record'}><motion.div key={`${selection.kind}:${selection.filename}:${view}`} initial={reduceMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: .24, ease: 'easeOut' }}>{renderDocument()}</motion.div></Box>
               <Divider sx={{ mt: 5, mb: 2 }} />
               <Stack direction="row" justifyContent="space-between" spacing={2} sx={{ color: 'text.secondary' }}>
-                <Typography sx={{ fontSize: '.66rem' }}>{isLocal ? 'Read in this browser only' : 'JSON records → Markdown URL → Renderer'}</Typography>
-                <Typography sx={{ fontSize: '.66rem', whiteSpace: 'nowrap' }}>No Atlas connection</Typography>
+                <Typography sx={{ fontSize: '.66rem' }}>{isLocal ? 'Read in this browser only' : 'MongoDB Atlas → Cloudinary → Renderer'}</Typography>
+                <Typography sx={{ fontSize: '.66rem', whiteSpace: 'nowrap' }}>{isLocal ? 'Local file' : 'Live backend API'}</Typography>
               </Stack>
             </Box>
             <Box component="aside" aria-label="Document navigation" sx={{ display: { xs: 'none', lg: 'block' }, position: 'sticky', top: 90, maxHeight: 'calc(100vh - 110px)', overflowY: 'auto', pt: 4.5, pr: 2.5, pl: 1, pb: 3 }}>

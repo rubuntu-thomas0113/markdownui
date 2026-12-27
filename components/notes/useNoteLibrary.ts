@@ -14,7 +14,7 @@ function selectionKey(selection: Selection) {
 }
 
 function defaultFilename(records: NoteDocument[]) {
-  return records.find((record) => record.filename.endsWith('/nvidia-stock-info.md'))?.filename || records[0]?.filename || '';
+  return records.find((record) => record.storage.provider === 'cloudinary')?.filename || records[0]?.filename || '';
 }
 
 function updateSelectionUrl(filename: string | null, replace = false) {

@@ -1,4 +1,5 @@
 export interface NoteDocument {
+  id?: string;
   filename: string;
   __v: number;
   createdAt: string;
@@ -12,12 +13,14 @@ export interface NoteDocument {
   status: string;
   tags: string[];
   updatedAt: string;
-  publishedAt: string;
+  publishedAt?: string | null;
   storage: {
     provider: string;
     publicId: string;
     secureUrl: string;
     format: string;
+    cloudName?: string;
+    version?: number;
   };
 }
 
@@ -30,8 +33,8 @@ export type NoteContent = {
 
 type RequestOptions = { signal?: AbortSignal; fetcher?: typeof fetch };
 type JsonObject = Record<string, unknown>;
-const NOTES_URL = '/mock/notes.json';
-const STORAGE_MAP_URL = '/mock/storage-map.json';
+const NOTES_API_URL = '/api/notes';
+const NOTE_CONTENT_API_URL = '/api/notes/content';
 
 function checkAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
@@ -74,11 +77,14 @@ function date(value: unknown, path: string): void {
 
 function validateNote(value: unknown, path: string): asserts value is NoteDocument {
   object(value, path);
+  if (value.id !== undefined) string(value.id, `${path}.id`);
   string(value.filename, `${path}.filename`);
   integer(value.__v, `${path}.__v`);
   date(value.createdAt, `${path}.createdAt`);
   date(value.updatedAt, `${path}.updatedAt`);
-  date(value.publishedAt, `${path}.publishedAt`);
+  if (value.publishedAt !== undefined && value.publishedAt !== null) {
+    date(value.publishedAt, `${path}.publishedAt`);
+  }
   object(value.file, `${path}.file`);
   integer(value.file.size, `${path}.file.size`);
   string(value.file.extension, `${path}.file.extension`);
@@ -94,6 +100,12 @@ function validateNote(value: unknown, path: string): asserts value is NoteDocume
   for (const key of ['provider', 'publicId', 'secureUrl', 'format']) {
     string(value.storage[key], `${path}.storage.${key}`);
   }
+  if (value.storage.cloudName !== undefined) {
+    string(value.storage.cloudName, `${path}.storage.cloudName`);
+  }
+  if (value.storage.version !== undefined) {
+    integer(value.storage.version, `${path}.storage.version`);
+  }
 }
 
 function isHtmlContentType(response: Response): boolean {
@@ -108,6 +120,21 @@ function detail(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+async function errorFromResponse(response: Response, url: string, options: RequestOptions): Promise<string> {
+  const contentType = response.headers.get('content-type') ?? '';
+  if (contentType.includes('application/json')) {
+    try {
+      const payload = JSON.parse(await bodyFor(response, url, options)) as unknown;
+      if (payload && typeof payload === 'object' && 'error' in payload && typeof (payload as { error: unknown }).error === 'string') {
+        return (payload as { error: string }).error;
+      }
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') throw error;
+    }
+  }
+  return `Could not fetch ${url}: HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}. Check that the API route is reachable, then retry.`;
+}
+
 async function responseFor(url: string, options: RequestOptions, accept: string): Promise<Response> {
   checkAborted(options.signal);
   let response: Response;
@@ -119,11 +146,11 @@ async function responseFor(url: string, options: RequestOptions, accept: string)
   } catch (error) {
     checkAborted(options.signal);
     if (error instanceof Error && error.name === 'AbortError') throw error;
-    throw new Error(`Could not fetch ${url}: ${detail(error)}. Check the URL, network access, and any required CORS permissions, then retry.`);
+    throw new Error(`Could not fetch ${url}: ${detail(error)}. Check network access and that the server is running, then retry.`);
   }
   checkAborted(options.signal);
   if (!response.ok) {
-    throw new Error(`Could not fetch ${url}: HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}. Check that the static file exists and is accessible, then retry.`);
+    throw new Error(await errorFromResponse(response, url, options));
   }
   return response;
 }
@@ -144,104 +171,53 @@ async function bodyFor(response: Response, url: string, options: RequestOptions)
 async function jsonFor(url: string, options: RequestOptions): Promise<unknown> {
   const response = await responseFor(url, options, 'application/json');
   if (isHtmlContentType(response)) {
-    throw new Error(`Expected JSON from ${url}, but received HTML. Check the static fixture path; an application fallback or error page is not note metadata.`);
+    throw new Error(`Expected JSON from ${url}, but received HTML. Check the API route; an error or fallback page is not note metadata.`);
   }
   const body = await bodyFor(response, url, options);
   try {
     return JSON.parse(body) as unknown;
   } catch {
-    throw new Error(`Invalid JSON from ${url}. Repair the JSON fixture or check that the server is not returning an HTML fallback page, then retry.`);
+    throw new Error(`Invalid JSON from ${url}. Check the API response or server logs, then retry.`);
   }
 }
 
-/** Fetch the complete collection without silently filtering by publication status. */
+/** Fetch the complete collection from the backend API without silently filtering by status or provider. */
 export async function fetchNotes(options: RequestOptions = {}): Promise<NoteDocument[]> {
-  const payload = await jsonFor(NOTES_URL, options);
+  const payload = await jsonFor(NOTES_API_URL, options);
   checkAborted(options.signal);
   if (!Array.isArray(payload)) {
-    throw new Error(`Invalid metadata: ${NOTES_URL} must contain a JSON array of note documents.`);
+    throw new Error(`Invalid metadata: ${NOTES_API_URL} must return a JSON array of note documents.`);
   }
   const filenames = new Set<string>();
   for (const [index, record] of payload.entries()) {
     validateNote(record, `notes[${index}]`);
     if (filenames.has(record.filename)) {
-      throw new Error(`Invalid metadata: duplicate filename "${record.filename}" in ${NOTES_URL}. Give every note a unique filename.`);
+      throw new Error(`Invalid metadata: duplicate filename "${record.filename}" in ${NOTES_API_URL}. Give every note a unique filename.`);
     }
     filenames.add(record.filename);
   }
   return payload;
 }
 
-/** Only same-origin root paths without ambiguous escaping or traversal are safe. */
-function safeRootPath(value: string): boolean {
-  if (!value.startsWith('/') || value.startsWith('//') || value.trim() !== value) return false;
-  let decoded: string;
-  let pathname: string;
-  try {
-    decoded = decodeURIComponent(value);
-    pathname = decodeURIComponent(value.split(/[?#]/, 1)[0]);
-  } catch {
-    return false;
-  }
-  if (decoded.startsWith('//') || /[\\\u0000-\u001f\u007f]/.test(decoded)) return false;
-  // Encoded percent signs can conceal a second level of traversal or slash escaping.
-  if (/%(?:2e|2f|5c|25)/i.test(decoded)) return false;
-  if (pathname.split('/').some((segment) => segment === '.' || segment === '..')) return false;
-  return new URL(value, 'https://mock.invalid').origin === 'https://mock.invalid';
-}
-
-function sourceKind(url: string): 'file' | 'remote' {
-  if (safeRootPath(url)) return 'remote';
-  if (url.trim() === url && !/[\\\u0000-\u0020\u007f]/.test(url) && !url.startsWith('//')) {
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol === 'file:') return 'file';
-      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && /^https?:\/\//i.test(url)
-        && parsed.hostname && !parsed.username && !parsed.password) return 'remote';
-    } catch {
-      // Report a single actionable error for malformed and unsupported URL values.
-    }
-  }
-  throw new Error(`Unsupported or unsafe storage URL "${url}". Use an HTTP(S) URL, a safe root-relative URL, or a file:// URL with an explicit ${STORAGE_MAP_URL} entry. Local user paths are never read.`);
-}
-
-/** Resolve local metadata only through the explicit static demo map, never the filesystem. */
+/** Fetch Markdown content for a note through the backend API (MongoDB lookup → Cloudinary raw fetch). */
 export async function fetchNoteContent(note: NoteDocument, options: RequestOptions = {}): Promise<NoteContent> {
   checkAborted(options.signal);
   validateNote(note, 'note');
-  const kind = sourceKind(note.storage.secureUrl);
-  let resolvedUrl = note.storage.secureUrl;
-  let contentKind: NoteContent['contentKind'] = 'remote';
-  const isMock = kind === 'file';
-  if (isMock) {
-    const mapping = await jsonFor(STORAGE_MAP_URL, options);
-    checkAborted(options.signal);
-    object(mapping, 'storage map');
-    const publicId = note.storage.publicId;
-    if (!Object.prototype.hasOwnProperty.call(mapping, publicId)) {
-      throw new Error(`No mock storage mapping for "${publicId}" in ${STORAGE_MAP_URL}. Add an explicit bundled Markdown mapping; the original file:// URL cannot be accessed from this browser.`);
-    }
-    const entry = mapping[publicId];
-    object(entry, `storage map[${publicId}]`);
-    if (typeof entry.url !== 'string' || !safeRootPath(entry.url)
-      || !entry.url.startsWith('/mock/markdown/') || !/\.md$/i.test(entry.url)
-      || /[?#]/.test(entry.url)) {
-      throw new Error(`Unsafe mock storage mapping for "${publicId}". Its URL must be a safe root-relative /mock/markdown/...md fixture path without traversal, query, or fragment.`);
-    }
-    if (entry.contentKind !== 'attachment' && entry.contentKind !== 'placeholder') {
-      throw new Error(`Invalid mock storage mapping for "${publicId}": contentKind must be "attachment" or "placeholder".`);
-    }
-    resolvedUrl = entry.url;
-    contentKind = entry.contentKind;
-  }
-  const response = await responseFor(resolvedUrl, options, 'text/markdown, text/plain;q=0.9');
+  const url = `${NOTE_CONTENT_API_URL}?note=${encodeURIComponent(note.filename)}`;
+  const response = await responseFor(url, options, 'text/markdown, text/plain;q=0.9');
   if (isHtmlContentType(response)) {
-    throw new Error(`Expected Markdown from ${resolvedUrl}, but received HTML. Check the storage URL or mock mapping; an HTML error or fallback page cannot be rendered as this note.`);
+    throw new Error(`Expected Markdown from ${url}, but received HTML. Check the API route or Cloudinary response.`);
   }
-  const content = await bodyFor(response, resolvedUrl, options);
+  const content = await bodyFor(response, url, options);
   if (looksLikeHtml(content)) {
-    throw new Error(`Expected Markdown from ${resolvedUrl}, but the response looks like an HTML document. Check for a missing static file or application fallback.`);
+    throw new Error(`Expected Markdown from ${url}, but the response looks like an HTML document. Check for a missing route or error fallback.`);
   }
   checkAborted(options.signal);
-  return { content, resolvedUrl, isMock, contentKind };
+
+  const resolvedUrl = response.headers.get('x-resolved-url') || note.storage.secureUrl || url;
+  const headerKind = response.headers.get('x-content-kind');
+  const contentKind: NoteContent['contentKind'] = headerKind === 'attachment' || headerKind === 'placeholder'
+    ? headerKind
+    : 'remote';
+  return { content, resolvedUrl, isMock: false, contentKind };
 }
